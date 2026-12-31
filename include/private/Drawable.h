@@ -85,6 +85,9 @@ Drawable_check_length( int from, int len, int real_len );
 unsigned int
 Drawable_find_font(uint32_t c, int pitch, int style, uint16_t preferred_font);
 
+extern Bool
+Drawable_can_substitute(uint32_t c, int pitch, uint16_t fid);
+
 char *
 Drawable_font_key( const char * name, unsigned int style);
 

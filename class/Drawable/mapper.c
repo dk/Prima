@@ -253,6 +253,12 @@ can_substitute(uint32_t c, int pitch, int fid)
 	return true;
 }
 
+Bool
+Drawable_can_substitute(uint32_t c, int pitch, uint16_t fid)
+{
+	return can_substitute(c, pitch, fid);
+}
+
 unsigned int
 Drawable_find_font(uint32_t c, int pitch, int style, uint16_t preferred_font)
 {

@@ -260,11 +260,27 @@ analyze_fonts( Handle self, PTextShapeRec t, uint16_t * fonts)
 	int pitch      = (t->flags >> toPitch) & fpMask;
 	char * key     = Drawable_font_key(var->font.name, var->font.style);
 	uint16_t fid   = PTR2IV(hash_fetch(font_substitutions, key, strlen(key)));
+	uint16_t same  = 0;
+
+	/* The style can be synthetic, f.ex. a bold font made out of a regular one, and
+	   so not be listed. The glyphs in the font are the same as in the listed one. */
+	if ( fid == 0 ) {
+		unsigned int style;
+		for ( style = 0; style < N_STYLES && same == 0; style++) {
+			key  = Drawable_font_key(var->font.name, style);
+			same = PTR2IV(hash_fetch(font_substitutions, key, strlen(key)));
+		}
+	}
 
 	bzero(fonts, t->len * sizeof(uint16_t));
 
 	for ( i = 0; i < t->len; i++) {
-		unsigned int nfid = Drawable_find_font(*(text++), pitch, var->font.style, fid);
+		unsigned int nfid;
+		if ( same > 0 && Drawable_can_substitute(*text, pitch, same)) {
+			text++;
+			continue;
+		}
+		nfid = Drawable_find_font(*(text++), pitch, var->font.style, fid);
 		if ( nfid != fid ) fonts[i] = nfid;
 	}
 
