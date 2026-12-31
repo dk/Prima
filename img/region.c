@@ -63,11 +63,15 @@ img_region_alloc(PRegionRec old_region, int n_size)
 	if ( old_region ) {
 		if ( n_size <= old_region->size )
 			return old_region;
-		if (( ret = realloc(old_region, size)) == NULL)
+		if (( ret = realloc(old_region, size)) == NULL) {
+			warn("not enough memory");
 			return NULL;
+		}
 	} else {
-		if (( ret = malloc(size)) == NULL)
+		if (( ret = malloc(size)) == NULL) {
+			warn("not enough memory");
 			return NULL;
+		}
 		bzero(ret, sizeof(RegionRec));
 	}
 	ret->boxes = (Box*) (((Byte*)ret) + sizeof(RegionRec));
@@ -75,6 +79,7 @@ img_region_alloc(PRegionRec old_region, int n_size)
 	return ret;
 }
 
+/* same as realloc: if NULL is returned, the old region is intact and is still owned by the caller */
 PRegionRec
 img_region_extend(PRegionRec region, int x, int y, int width, int height)
 {
@@ -86,11 +91,10 @@ img_region_extend(PRegionRec region, int x, int y, int width, int height)
 	}
 
 	if ( region-> size == region-> n_boxes ) {
-		PRegionRec old = region;
-		if ( !( region = img_region_alloc( old, region-> size * 3 ))) {
-			free( old );
+		PRegionRec new_region;
+		if ( !( new_region = img_region_alloc( region, region-> size * 3 )))
 			return NULL;
-		}
+		region = new_region;
 	}
 
 	r = region->boxes + region->n_boxes;
@@ -182,8 +186,10 @@ img_region_mask( Handle mask)
 				else {
 					PRegionRec xrdata;
 					set = 1;
-					if ( !( xrdata = img_region_extend( rdata, x, y, 1, 1)))
+					if ( !( xrdata = img_region_extend( rdata, x, y, 1, 1))) {
+						free( rdata );
 						return NULL;
+					}
 					if ( xrdata != rdata ) {
 						rdata = xrdata;
 						current = rdata->boxes;
@@ -250,7 +256,7 @@ img_region_iterate_scanline( PRegionRec region )
 		return NULL;
 
 	if ( !( ret = malloc( sizeof(RegionScanlineIterator) + sizeof(unsigned int) * 2 * region->n_boxes))) {
-		warn("no memory");
+		warn("not enough memory");
 		return NULL;
 	}
 
@@ -953,8 +959,10 @@ union_hline( PRegionRec region, int *scanline2box, int x, int y, int width )
 
 	/* need to insert a rectangle and recalculate the scanline2box */
 	DEBUG("insert\n");
-	if ( !( region = img_region_alloc( region, region->size * 2)))
-		return NULL;
+	if ( region-> n_boxes >= region-> size ) {
+		if ( !( region = img_region_alloc( region, region->size * 2)))
+			return NULL;
+	}
 	box = region->boxes + box_offset;
 	memmove( box + 1, box, sizeof(Box) * (region->n_boxes - box_offset));
 	box->x = x;
@@ -967,6 +975,7 @@ union_hline( PRegionRec region, int *scanline2box, int x, int y, int width )
 	return region;
 }
 
+/* always returns a valid region, but the outline may be incomplete if there is not enough memory */
 static PRegionRec
 superimpose_outline( PRegionRec region, Point *pts, int count)
 {
@@ -984,12 +993,15 @@ superimpose_outline( PRegionRec region, Point *pts, int count)
 		ymin = ymax = 0;
 	}
 	/* space for 1-2 extra scanlines (1 up, 1 down), but never more, most probably will be needed */
-	if ( !( scanline2box = malloc((n_scanlines + 2) * sizeof(int))))
+	if ( !( scanline2box = malloc((n_scanlines + 2) * sizeof(int)))) {
+		warn("not enough memory");
 		return region;
+	}
 	populate_scanline2box(region, scanline2box);
 
 	/* superimpose either horizontal segments or individual vertexes as single pixels */
 	for ( i = 0; i < count; i++) {
+		PRegionRec new_region;
 		Point a = pts[i], b = pts[(i == count - 1) ? 0 : i + 1];
 		if ( a.y == b.y ) {
 			if ( a.x > b.x ) {
@@ -998,15 +1010,16 @@ superimpose_outline( PRegionRec region, Point *pts, int count)
 				b.x = z;
 			}
 			DEBUG("edge %d.%d-%d.%d\n", a.x,a.y,b.x,b.y);
-			if (!( region = union_hline( region, scanline2box, a.x, a.y, b.x - a.x + 1)))
+			if (!( new_region = union_hline( region, scanline2box, a.x, a.y, b.x - a.x + 1)))
 				goto EXIT;
 		} else {
 			int n = (abs(a.x-b.x)+1) / (abs(a.y-b.y)+1);
 			if ( n < 1 ) n = 1;
 			DEBUG("vertex %d.%d %d\n", a.x,a.y, n);
-			if (!( region = union_hline( region, scanline2box, a.x, a.y, n)))
+			if (!( new_region = union_hline( region, scanline2box, a.x, a.y, n)))
 				goto EXIT;
 		}
+		region = new_region;
 	}
 
 EXIT:
@@ -1104,11 +1117,11 @@ img_region_polygon( Point *pts, int count, int rule)
 		return NULL;
 	region = points2region(pt_block, outline);
 	free( pt_block );
+	if ( !region )
+		return NULL;
 
-	if (outline) {
-		PRegionRec new = superimpose_outline(region, pts, count);
-		if (new) region = new;
-	}
+	if (outline)
+		region = superimpose_outline(region, pts, count);
 	img_region_compress(region);
 	return region;
 }

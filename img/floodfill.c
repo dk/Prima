@@ -123,6 +123,7 @@ fs_intersect( int x1, int y, int w, int h, FillSession * fs)
 	for ( i = 0; i < h; i++)
 		if (( l = fs-> lists[y + i - fs->first]) != NULL )
 			for ( j = 0, items = l->items; j < l-> count; j+=2) {
+				PRegionRec new_region;
 				int left  = (int) (*(items++));
 				int right = (int) (*(items++));
 				if ( left < x1 )
@@ -131,8 +132,9 @@ fs_intersect( int x1, int y, int w, int h, FillSession * fs)
 					right = x2;
 				if ( left > right )
 					continue;
-				if ( !img_region_extend( fs-> new_region, left, y + i, right - left + 1, 1))
+				if ( !( new_region = img_region_extend( fs-> new_region, left, y + i, right - left + 1, 1)))
 					return false;
+				fs-> new_region = new_region;
 			}
 
 	return true;
