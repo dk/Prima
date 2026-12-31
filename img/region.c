@@ -953,8 +953,13 @@ union_hline( PRegionRec region, int *scanline2box, int x, int y, int width )
 
 	/* need to insert a rectangle and recalculate the scanline2box */
 	DEBUG("insert\n");
-	if ( !( region = img_region_alloc( region, region->size * 2)))
-		return NULL;
+	if ( region-> n_boxes >= region-> size ) {
+		PRegionRec old = region;
+		if ( !( region = img_region_alloc( old, old->size * 2))) {
+			free( old );
+			return NULL;
+		}
+	}
 	box = region->boxes + box_offset;
 	memmove( box + 1, box, sizeof(Box) * (region->n_boxes - box_offset));
 	box->x = x;
@@ -1106,8 +1111,9 @@ img_region_polygon( Point *pts, int count, int rule)
 	free( pt_block );
 
 	if (outline) {
-		PRegionRec new = superimpose_outline(region, pts, count);
-		if (new) region = new;
+		/* on failure the old region is already freed */
+		if ( !( region = superimpose_outline(region, pts, count)))
+			return NULL;
 	}
 	img_region_compress(region);
 	return region;
