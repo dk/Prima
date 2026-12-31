@@ -419,4 +419,13 @@ sub boxes { [ map { @$_ } shift->get_boxes ] }
 	is( scalar(@w), 0, 'polygon accepts any matrix');
 }
 
+subtest "overlay polygon with many extra outline points" => sub {
+	# each outline point outside the filled part is inserted into the region
+	my @p = map { my $x = $_ * 0.9; my $y = 250 + 200 * sin($_ * 1.3); ($x, $y) } 0 .. 999;
+	my $r = Prima::Region->new( polygon => \@p, fillMode => fm::Winding | fm::Overlay );
+	ok( $r, "region created" );
+	my @box = $r->box;
+	ok( $box[2] > 800 && $box[3] > 390, "region box is @box" );
+};
+
 done_testing;
