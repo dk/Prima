@@ -777,10 +777,17 @@ img_region_combine( PRegionRec rgn1, PRegionRec rgn2, int rop)
 			return rgn_copy(rgn2);
 		else if ( rgn2 == NULL )
 			return rgn_copy(rgn1);
+		/* rgn_apply cannot iterate regions with no boxes */
+		if ( rgn1->n_boxes == 0 )
+			return rgn_copy(rgn2);
+		if ( rgn2->n_boxes == 0 )
+			return rgn_copy(rgn1);
 		return rgn_apply(rgn1, rgn2, rgnopUnion);
 	case rgnopIntersect:
 		if ( rgn1 == NULL || rgn2 == NULL )
 			return NULL;
+		if ( rgn1->n_boxes == 0 || rgn2->n_boxes == 0 )
+			return img_region_new(0);
 		return rgn_apply(rgn1, rgn2, rgnopIntersect);
 	default:
 		warn("img_region_combine(rop=%d) is unimplmented", rop);

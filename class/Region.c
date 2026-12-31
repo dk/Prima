@@ -180,7 +180,7 @@ Region_init( Handle self, HV * profile)
 	}
 
 	if ( matrix ) {
-		if ( apply_matrix )
+		if ( apply_matrix && pr )
 			prima_matrix_apply2_int_to_int( matrix, (Point*) pr->boxes, (Point*) pr->boxes, pr->n_boxes * 2);
 		free(matrix);
 	}
@@ -188,6 +188,8 @@ Region_init( Handle self, HV * profile)
 	ok = apc_region_create(self, pr);
 	if ( pr != &r && pr != NULL )
 		free(pr);
+	if ( r.boxes != NULL )
+		free(r.boxes);
 
 	opt_set( optDirtyRegion);
 	CORE_INIT_TRANSIENT(Region);
@@ -293,8 +295,9 @@ Region_update_change( Handle self, Bool disown)
 			free(var->rects);
 			var->rects = NULL;
 		}
+		if ( !( var->rects = apc_region_copy_rects(self)))
+			return NULL;
 		opt_clear( optDirtyRegion);
-		var->rects = apc_region_copy_rects(self);
 		img_region_sort(var->rects);
 	}
 	if ( disown && var->rects ) {

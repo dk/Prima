@@ -296,10 +296,15 @@ apc_region_copy_rects( Handle self)
 		return NULL;
 	}
 	size = GetRegionData( REGION, size, rgndata);
-	if ( size == 0) return NULL;
-
-	if ( !( ret = img_region_alloc( NULL, rgndata-> rdh. nCount )))
+	if ( size == 0) {
+		free(rgndata);
 		return NULL;
+	}
+
+	if ( !( ret = img_region_alloc( NULL, rgndata-> rdh. nCount ))) {
+		free(rgndata);
+		return NULL;
+	}
 
 	ret-> n_boxes = rgndata->rdh. nCount;
 	src = (RECT*) &(rgndata->Buffer) + ret->n_boxes - 1;
