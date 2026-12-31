@@ -367,4 +367,56 @@ $i->put_image(0,0,$j,rop::Blend);
 is( $i->data, $xr->data, 'put_image(region).rgb == region.image');
 is( $i->mask, $xr->data, 'put_image(region).a8  == region.image');
 
+# matrix
+sub boxes { [ map { @$_ } shift->get_boxes ] }
+{
+	my @w;
+	local $SIG{__WARN__} = sub { push @w, @_ };
+	my $img = Prima::Image->new( size => [4, 4], type => im::BW );
+	$img->color(cl::Black);
+	$img->bar(0,0,$img->size);
+	$img->color(cl::White);
+	$img->bar(1,1,2,2);
+
+	for (
+		[ 'shift',       [1,0,0,1,5,6],    [6,8,3,4],   [6,7,2,2] ],
+		[ 'neg shift',   [1,0,0,1,-5,-6],  [-4,-4,3,4], [-4,-5,2,2] ],
+		[ 'scale',       [2,0,0,3,0,0],    [2,6,6,12],  [2,3,4,6] ],
+		[ 'scale+shift', [2,0,0,3,5,6],    [7,12,6,12], [7,9,4,6] ],
+	) {
+		my ( $name, $m, $box, $ibox ) = @$_;
+		is_deeply( boxes(Prima::Region->new( box  => [1,2,3,4], matrix => $m )), $box, "matrix $name: box");
+		is_deeply( boxes(Prima::Region->new( rect => [1,2,4,6], matrix => $m )), $box, "matrix $name: rect");
+		is_deeply( [Prima::Region->new( image => $img, matrix => $m )->box], $ibox, "matrix $name: image");
+	}
+	is_deeply( boxes(Prima::Region->new( box => [0,0,1,1,4,4,2,2], matrix => [1,0,0,1,5,5] )),
+		boxes(Prima::Region->new( box => [5,5,1,1,9,9,2,2] )), 'matrix shift: many boxes');
+	is( scalar(@w), 0, 'supported matrices do not warn');
+
+	for (
+		[ 'rotate 90', [0,1,-1,0,0,0] ],
+		[ 'shear',     [1,0,0.5,1,0,0] ],
+		[ 'mirror x',  [-1,0,0,1,0,0] ],
+		[ 'mirror y',  [1,0,0,-1,0,0] ],
+		[ 'zero size', [0,0,0,1,0,0] ],
+	) {
+		my ( $name, $m ) = @$_;
+		for (
+			[ box   => [1,2,3,4], [1,2,3,4] ],
+			[ rect  => [1,2,4,6], [1,2,3,4] ],
+			[ image => $img,      [1,1,2,2] ],
+		) {
+			my ( $type, $data, $expected ) = @$_;
+			@w = ();
+			is_deeply( [Prima::Region->new( $type => $data, matrix => $m )->box], $expected, "matrix $name: $type unchanged");
+			ok( 1 == @w && $w[0] =~ /matrix is ignored/, "matrix $name: $type warns");
+		}
+	}
+
+	@w = ();
+	is_deeply( [Prima::Region->new( polygon => [0,0,10,0,10,5,0,5], fillMode => fm::Winding, matrix => [0,1,-1,0,0,0] )->box],
+		[-5,0,5,10], 'matrix rotate 90: polygon');
+	is( scalar(@w), 0, 'polygon accepts any matrix');
+}
+
 done_testing;

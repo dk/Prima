@@ -143,6 +143,35 @@ rgn_image( HV * profile )
 	return rgn;
 }
 
+/* boxes must stay boxes, so only shifts and positive scaling are allowed */
+static void
+rgn_apply_matrix( PRegionRec rgn, double * matrix )
+{
+	int i;
+	Box *box;
+
+	if ( !(
+		matrix[0] > 0.0  && matrix[1] == 0.0 &&
+		matrix[2] == 0.0 && matrix[3] > 0.0
+	)) {
+		warn("Region.create: matrix is ignored, only translation and positive scaling can be applied to rect, box, and image");
+		return;
+	}
+
+	for ( i = 0, box = rgn->boxes; i < rgn->n_boxes; i++, box++) {
+		Point p[2];
+		p[0].x = box->x;
+		p[0].y = box->y;
+		p[1].x = box->x + box->width;
+		p[1].y = box->y + box->height;
+		prima_matrix_apply2_int_to_int( matrix, p, p, 2 );
+		box->x      = p[0].x;
+		box->y      = p[0].y;
+		box->width  = p[1].x - p[0].x;
+		box->height = p[1].y - p[0].y;
+	}
+}
+
 void
 Region_init( Handle self, HV * profile)
 {
@@ -180,8 +209,8 @@ Region_init( Handle self, HV * profile)
 	}
 
 	if ( matrix ) {
-		if ( apply_matrix && pr )
-			prima_matrix_apply2_int_to_int( matrix, (Point*) pr->boxes, (Point*) pr->boxes, pr->n_boxes * 2);
+		if ( apply_matrix && pr && pr->n_boxes > 0 )
+			rgn_apply_matrix( pr, matrix );
 		free(matrix);
 	}
 

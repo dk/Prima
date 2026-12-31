@@ -64,6 +64,11 @@ Applies the matrix to the input.
 Since the regions are not subject to transformations applied via C<Drawable.region>, this
 helper option can be useful for generic transformations.
 
+Any matrix can be applied to C<polygon> and C<polygons>. For C<rect>, C<box>,
+and C<image>, only translation and positive scaling are supported, i.e. where
+C<A> and C<D> are greater than zero, and C<B> and C<C> are zero. Any other matrix is
+ignored with a warning.
+
 =back
 
 =item bitmap with_offset => 0, type => dbt::Bitmap
