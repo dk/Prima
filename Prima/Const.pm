@@ -793,6 +793,7 @@ See L<Prima::Application/get_system_info>
 	gui::Windows
 	gui::XLib
 	gui::GTK
+	gui::Cocoa
 
 =head2 le::  - line end styles
 

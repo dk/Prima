@@ -1,4 +1,9 @@
+#include "apricot.h"
+#ifdef PRIMA_PLATFORM_COCOA
+#include "cocoa/guts.h"
+#else
 #include "unix/guts.h"
+#endif
 
 #ifdef WITH_HARFBUZZ
 #include <hb.h>
@@ -448,6 +453,23 @@ prima_ft_detail_tt_font( FT_Face face, PFont font, float mul)
 		} else
 			font->width = font->maximalWidth;
 	}
+#ifdef PRIMA_PLATFORM_COCOA
+	/* In the fonts with Chinese characters these make the average width twice as big as the
+	   latin letters are, and so everything that is scaled after it. Same as win32 does. */
+	if ( face->units_per_EM > 0 && font->width > 0.8 * face->units_per_EM * mul && FcFreeTypeCharIndex( face, 0x4e00) != 0) {
+		int c, num, sum;
+		for ( c = 'A', num = sum = 0; c <= 'z'; c++) {
+			FT_UInt ix;
+			if (( c > 'Z' && c < 'a') || ( ix = FcFreeTypeCharIndex( face, c)) == 0)
+				continue;
+			if ( FT_Load_Glyph( face, ix, FT_LOAD_NO_SCALE))
+				continue;
+			sum += face->glyph->metrics.horiAdvance;
+			num++;
+		}
+		if ( num == 52 ) font->width = mul * sum / num + .5;
+	}
+#endif
 	if ( font->width <= 0 )
 		font->width = 1;
 

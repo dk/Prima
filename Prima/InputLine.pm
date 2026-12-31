@@ -1075,17 +1075,27 @@ sub on_disable { $_[0]-> repaint; }
 
 sub on_leave
 {
-	my @s = $_[0]-> selection;
-	$_[0]-> repaint if $s[0] != $s[1];
+	my $self = $_[0];
+	my @s = $self-> selection;
+	$self-> repaint if $s[0] != $s[1];
+
+	# On the Mac, when the user switches to another window and back, the typing
+	# continues where it was left; there it is not a reason to select all the text
+	if ( delete $self-> {entered} && Prima::Utils::get_gui() == gui::Cocoa ) {
+		my ( $active, $window, $parent) = ( $::application-> get_active_window, $self);
+		$window = $parent while ( $parent = $window-> get_parent) && $parent != $::application;
+		$self-> {keepSelection} = !( $active && $active == $window);
+	}
 }
 
 sub on_enter
 {
 	my $self = $_[0];
 
+	$self-> {entered} = 1;
 	$self-> insertMode( $::application-> insertMode);
 
-	if ( $self-> {autoSelect}) {
+	if ( !delete $self-> {keepSelection} && $self-> {autoSelect}) {
 		my @s = $self-> selection;
 		$self-> {autoAdjustDisabled} = 1;
 		$self-> select_all;

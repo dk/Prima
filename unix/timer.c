@@ -1,4 +1,9 @@
+#include "apricot.h"
+#ifdef PRIMA_PLATFORM_COCOA
+#include "cocoa/guts.h"
+#else
 #include "unix/guts.h"
+#endif
 
 static void
 inactivate_timer( PTimerSysData sys)

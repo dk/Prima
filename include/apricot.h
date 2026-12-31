@@ -1905,6 +1905,8 @@ GUI(XLib)
 #define guiGTK                  4
 GUI(GTK2)
 GUI(GTK)
+#define guiCocoa                5
+GUI(Cocoa)
 END_TABLE(gui,UV)
 #undef GUI
 

@@ -8,11 +8,11 @@ use warnings;
 no warnings 'once';
 use Prima::Config;
 
-push @Prima::preload, argv => '--no-x11' if $Prima::Config::Config{platform} eq 'unix';
+push @Prima::preload, argv => '--no-x11' if $Prima::Config::Config{platform} =~ /^(unix|cocoa)$/;
 
 sub XOpenDisplay
 {
-	return undef unless $Prima::Config::Config{platform} eq 'unix';
+	return undef unless $Prima::Config::Config{platform} =~ /^(unix|cocoa)$/;
 
 	Prima::options( 'display', $_[0]) if @_;
 	return Prima::Application::sys_action( 'Prima::Application', 'XOpenDisplay');

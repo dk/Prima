@@ -3,7 +3,12 @@ XXX todo:
 check memory leaks
 
 */
+#include "apricot.h"
+#ifdef PRIMA_PLATFORM_COCOA
+#include "cocoa/guts.h"
+#else
 #include "unix/guts.h"
+#endif
 
 #ifdef USE_FONTQUERY
 
@@ -71,10 +76,37 @@ build_mismatch_key( PFontKey key, PFont font)
 	prima_fq_build_key( key, font);
 }
 
+/*
+	The height of a freetype face includes the line gap, if hhea has any. Hiragino fonts on
+	MacOSX have it as big as a half of the font size, and all of it gets below the letters.
+	Leave only as much as latin descenders need, and put it evenly above and below.
+	Returns leading = -1 if there is nothing to change.
+*/
+static int
+get_face_height( FT_Face f, int * ascender, int * leading)
+{
+	*ascender = f-> ascender;
+	*leading  = -1;
+#ifdef PRIMA_PLATFORM_COCOA
+	{
+		int text  = f-> ascender - f-> descender;
+		int gap   = f-> height - text;
+		int extra = f-> units_per_EM / 4;
+		if ( text > 0 && gap > extra ) {
+			*ascender += extra / 2;
+			*leading   = gap - extra;
+			return text + extra;
+		}
+	}
+#endif
+	return f-> height;
+}
+
 static void
 fill_synthetic_fields( FT_Face f, PFont font, Bool by_size)
 {
 	float mul;
+	int height, ascender, leading;
 
 	if ( f-> units_per_EM == 0 ) {
 		/* .Apple Color Emoji UI does this -- a SVG font? */
@@ -95,23 +127,26 @@ fill_synthetic_fields( FT_Face f, PFont font, Bool by_size)
 		return;
 	}
 
+	height = get_face_height( f, &ascender, &leading);
 	if (by_size) {
 		mul = font->size / f-> units_per_EM;
-		font->height = f-> height * mul + .5;
+		font->height = height * mul + .5;
 		FQdebug("set height: %d", font->height);
 	} else {
-		mul = (float) font->height / f-> height;
+		mul = (float) font->height / height;
 		font->size   = f-> units_per_EM * mul;
 		FQdebug("set size: %g", font->size);
 	}
 
-	font->ascent          = f-> ascender * mul + .5;
+	font->ascent          = ascender * mul + .5;
 	font->descent         = font->height - font->ascent;
-	font->internalLeading = (f-> height - f-> units_per_EM) * mul + .5;
+	font->internalLeading = (height - f-> units_per_EM) * mul + .5;
 	font->maximalWidth    = f-> max_advance_width * mul + .5;
 
 	font->width           = font->height; /* XXX bitmap fonts? */
 	prima_ft_detail_tt_font( f, font, mul );
+	if ( leading >= 0 )
+		font->externalLeading = leading * mul + .5;
 
 	font->xDeviceRes      = font->yDeviceRes = 72;
 }

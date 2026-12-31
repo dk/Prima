@@ -16,6 +16,7 @@ primguts.o
 win32/Prima.def
 win32/*.o
 unix/*.o
+cocoa/*.o
 auto/
 vc100.pdb 
 api/*.obj

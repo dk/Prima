@@ -192,6 +192,7 @@ user interface used in the system:
 	gui::Windows
 	gui::XLib
 	gui::GTK
+	gui::Cocoa
 
 =item get_os
 
