@@ -270,6 +270,17 @@ analyze_fonts( Handle self, PTextShapeRec t, uint16_t * fonts)
 			key  = Drawable_font_key(var->font.name, style);
 			same = PTR2IV(hash_fetch(font_substitutions, key, strlen(key)));
 		}
+		/* Or the font is listed under another of its names, f.ex. the one in Japanese */
+		if ( same == 0 ) {
+			PFont f;
+			if (( f = prima_font_mapper_save_font( var->font.name, var->font.style)) != NULL ) {
+				f->is_utf8      = var->font.is_utf8;
+				f->pitch        = var->font.pitch;
+				f->undef.pitch  = 0;
+				key  = Drawable_font_key(var->font.name, var->font.style);
+				same = PTR2IV(hash_fetch(font_substitutions, key, strlen(key)));
+			}
+		}
 	}
 
 	bzero(fonts, t->len * sizeof(uint16_t));
