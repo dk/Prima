@@ -148,6 +148,11 @@ instead, ask for it explicitly:
 XQuartz is not needed then, but fontconfig and freetype are. The choice is made
 when Prima is compiled, and cannot be changed later.
 
+The libraries are searched for with pkg-config. This is tested with macports, and
+is not tested with homebrew:
+
+  sudo port install pkgconfig fontconfig freetype harfbuzz fribidi
+
 Note: this is not the same as WITH\_COCOA, that only adds some native MacOSX
 functions to the X11 version.
 
