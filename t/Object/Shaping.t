@@ -450,6 +450,16 @@ sub test_bytes
 	my $k = $w-> text_shape("A\x{fe}", level => ts::Bytes, polyfont => 0);
 	is( 2, scalar(@{$k->glyphs}), "two bytes mapped to two glyphs");
 	is_deeply( $k->indexes, [0,1,2], "two bytes index array");
+
+	my $f = $w->get_font;
+	$w->font({ name => $f->{name}, size => $f->{size}, encoding => 'iso8859-1' });
+	SKIP: {
+		skip("no iso8859-1 encoding", 1) unless $w->font->encoding eq 'iso8859-1';
+		my $b = $w-> text_shape("\x{fe}", level => ts::Bytes, polyfont => 0);
+		my $u = $w-> text_shape("\x{fe}", level => ts::Glyphs, polyfont => 0);
+		is_deeply( $b->glyphs, $u->glyphs, "high byte is mapped through the encoding table");
+	}
+	$w->set_font($f);
 }
 
 sub test_tabs
