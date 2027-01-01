@@ -1487,7 +1487,7 @@ prima_xft_text_shaper( Handle self, PTextShapeRec r, uint32_t * map8)
 		i++
 	) {
 		uint32_t c = *(text++);
-		if ( map8 && c > 128 ) c = map8[c];
+		if ( map8 && c > 127 ) c = map8[c - 128];
                	*(glyphs++) = XftCharIndex(DISP, font, c);
 	}
 	r-> n_glyphs = r->len;
