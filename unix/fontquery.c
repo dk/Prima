@@ -227,6 +227,7 @@ prima_fq_match( PFont font, Bool by_size, PCachedFont kf)
 		font->width = font->maximalWidth;
 
 	strcpy( font->encoding, encoding);
+	prima_fc_register_font( font);
 	return kf;
 }
 

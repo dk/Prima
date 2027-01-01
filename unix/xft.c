@@ -433,6 +433,8 @@ prima_xft_match( Font *font, Matrix matrix, Bool by_size, PCachedFont cf)
 		return NULL;
 	}
 	XFTdebug("load font %x", xf);
+	if (!kf_base)
+		prima_fc_register_font( font);
 
 	cf-> xft       = xf;
 	cf-> xft_base  = kf_base ? kf_base-> xft : xf;

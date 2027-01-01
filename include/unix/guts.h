@@ -1851,6 +1851,9 @@ extern void
 prima_fc_init_font_substitution(void);
 
 extern void
+prima_fc_register_font( PFont font);
+
+extern void
 prima_fc_done(void);
 
 extern char *

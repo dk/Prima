@@ -257,6 +257,31 @@ prima_fc_init_font_substitution(void)
 	FcFontSetDestroy(s);
 }
 
+/*
+	Register the font that fontconfig has actually returned. It is not necessarily
+	listed by FcFontList() under the same name and style: fontconfig can synthesize
+	bold and italic styles, and a font can have several names, where only the first
+	one is registered by prima_fc_init_font_substitution(). If the font is not
+	registered, text_shape() cannot find it, and picks another one.
+*/
+void
+prima_fc_register_font( PFont font)
+{
+	PFont f;
+
+	if ( font->undef.name || font->name[0] == 0 || font->vector == fvBitmap )
+		return;
+	if ( !( f = prima_font_mapper_save_font( font->name, font->style)))
+		return;
+
+	f->is_utf8 = font->is_utf8;
+	strlcpy( f->family, font->family, 256);
+	f->undef.pitch  = font->undef.pitch;
+	f->pitch        = font->pitch;
+	f->undef.vector = 0;
+	f->vector       = font->vector;
+}
+
 void
 prima_fc_done(void)
 {
