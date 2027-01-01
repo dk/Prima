@@ -87,7 +87,7 @@ prima_fc_init(void)
 
 	std_charsets[0]. fcs = FcCharSetUnion( fcs_ascii, fcs_ascii);
 	for ( i = 161; i < 255; i++) FcCharSetAddChar( std_charsets[0]. fcs, i);
-	for ( i = 128; i < 255; i++) std_charsets[0]. map[i - 128] = i;
+	for ( i = 128; i < 256; i++) std_charsets[0]. map[i - 128] = i;
 	std_charsets[0]. glyphs = ( 127 - 32) + ( 255 - 161);
 
 #ifdef HAVE_ICONV_H
