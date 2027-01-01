@@ -218,12 +218,9 @@ prima_fc_init_font_substitution(void)
 	ppat = s-> fonts;
 	for ( i = 0; i < s->nfont; i++, ppat++) {
 		PFont f;
-		int j, slant, weight;
+		int j, n, slant, weight;
 		unsigned int style = 0;
 		FcChar8 * s;
-
-		if ( FcPatternGetString(*ppat, FC_FAMILY, 0, &s) != FcResultMatch)
-			continue;
 
 		if ( FcPatternGetInteger( *ppat, FC_SLANT, 0, &slant) == FcResultMatch) {
 			if ( slant == FC_SLANT_ITALIC || slant == FC_SLANT_OBLIQUE)
@@ -236,22 +233,25 @@ prima_fc_init_font_substitution(void)
 				style |= fsBold;
 		}
 
-		if ( !( f = prima_font_mapper_save_font((const char*) s, style)))
-			continue;
+		/* a font can have several names, f.ex. in different languages, and can be requested by any of these */
+		for ( n = 0; FcPatternGetString(*ppat, FC_FAMILY, n, &s) == FcResultMatch; n++) {
+			if ( !( f = prima_font_mapper_save_font((const char*) s, style)))
+				continue;
 
-		f-> is_utf8.name = utf8_flag_strncpy( f->name, (char*)s, 255);
-		f-> undef.name = 0;
+			f-> is_utf8.name = utf8_flag_strncpy( f->name, (char*)s, 255);
+			f-> undef.name = 0;
 
-		if ( FcPatternGetString(*ppat, FC_FOUNDRY, 0, &s) == FcResultMatch) {
-			f->is_utf8.family = utf8_flag_strncpy( f->family, (char*)s, 255);
+			if ( FcPatternGetString(*ppat, FC_FOUNDRY, 0, &s) == FcResultMatch) {
+				f->is_utf8.family = utf8_flag_strncpy( f->family, (char*)s, 255);
+			}
+			if ( FcPatternGetInteger(*ppat, FC_SPACING, 0, &j) == FcResultMatch) {
+				f->pitch = (( i == FC_PROPORTIONAL) ? fpVariable : fpFixed);
+				f->undef.pitch = 0;
+			}
+
+			f->undef.vector = 0;
+			f->vector = fvOutline;
 		}
-		if ( FcPatternGetInteger(*ppat, FC_SPACING, 0, &j) == FcResultMatch) {
-			f->pitch = (( i == FC_PROPORTIONAL) ? fpVariable : fpFixed);
-			f->undef.pitch = 0;
-		}
-
-		f->undef.vector = 0;
-		f->vector = fvOutline;
 	}
 
 	FcFontSetDestroy(s);
