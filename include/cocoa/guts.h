@@ -103,6 +103,8 @@ typedef struct CachedFont {
 	int8_t       has_colors;
 	FT_Face      ft_face;
 	FcCharSet   *fc_charset;
+	Bool         embolden; /* the styles that fontconfig asks to synthesize */
+	FT_Fixed     slant;
 	float        width_factor;
 } CachedFont, *PCachedFont;
 

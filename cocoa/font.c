@@ -382,7 +382,11 @@ prima_font_use( Handle self, int scale)
 	m. yx = XX-> fc_font_matrix[1] * 0x10000L;
 	m. xy = XX-> fc_font_matrix[2] * 0x10000L;
 	m. yy = XX-> fc_font_matrix[3] * 0x10000L;
+	/* slant first */
+	m. xy += FT_MulFix( m. xx, XX-> font-> slant);
+	m. yy += FT_MulFix( m. yx, XX-> font-> slant);
 	FT_Set_Transform( XX-> font-> ft_face, &m, NULL);
+	prima_ft_set_synthetic( XX-> font-> ft_face, XX-> font-> embolden, XX-> font-> slant, XX-> font-> font. pitch == fpFixed);
 	return true;
 }
 

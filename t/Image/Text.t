@@ -94,4 +94,44 @@ cmp_ok(abs($alpha-$gray), '<', 0.5, "gray(a=1) and black(a=0.5) are basically th
 
 }
 
+# a family that has no bold or italic face can still be asked for these styles;
+# when the style is reported as granted, the glyphs must be different from the regular ones
+sub glyphs
+{
+	my ( $name, $style ) = @_;
+	my $i = Prima::Image->new( size => [200,50], type => im::Byte);
+	$i->clear;
+	$i->font({ name => $name, height => 30, style => $style });
+	$i->text_out('Hag', 10, 10);
+	my $bits = '' . $i->data;
+	return $i->font, $bits, $i->get_text_width('Hag');
+}
+
+{
+	my $i = Prima::Image->new( size => [1,1], type => im::Byte);
+	my @families = grep { $_->{vector} > fv::Bitmap } @{ $i->fonts };
+	for ( [ fs::Bold, 'bold' ], [ fs::Italic, 'italic' ] ) {
+		my ( $style, $title ) = @$_;
+		my $found;
+		for my $name ( map { $_->{name} } @families ) {
+			next if grep { $_->{style} & $style } @{ $i->fonts($name) };
+			my ( $f1, $regular, $w1 ) = glyphs( $name, fs::Normal );
+			next if $f1->name ne $name || $regular !~ /[^\xff]/;
+			my ( $f2, $styled,  $w2 ) = glyphs( $name, $style );
+			next if $f2->name ne $name || !( $f2->style & $style );
+			$found = 1;
+			ok( $styled ne $regular, "$name: synthesized $title glyphs are different");
+			cmp_ok( $w2, '>=', $w1, "$name: synthesized $title text is not narrower");
+			my ( undef, $again, $w3 ) = glyphs( $name, fs::Normal );
+			ok( $again eq $regular, "$name: regular glyphs are not affected");
+			is( $w3, $w1, "$name: regular text width is not affected");
+			last;
+		}
+		SKIP: {
+			skip "no fonts with synthesized $title style", 1 unless $found;
+			pass("synthesized $title style is tested");
+		}
+	}
+}
+
 done_testing;
