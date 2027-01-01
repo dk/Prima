@@ -217,6 +217,56 @@ get_default_family( void)
 	return "Default";
 }
 
+static Bool
+has_high_bytes( const char * s)
+{
+	while ( *s) if ( *(( Byte*) s++) > 0x7f) return true;
+	return false;
+}
+
+/* find_font() reports the weights such as in Hiragino W3 and W6 as regular and bold,
+	when a family has nothing closer. Register these in the font mapper accordingly,
+	otherwise text_shape won't find them there */
+static void
+register_regular_and_bold( void)
+{
+	int i, n, slant, weight;
+	FcChar8 * name;
+	FcPattern * pat = FcPatternCreate();
+	FcObjectSet * os = FcObjectSetBuild( FC_FAMILY, FC_WEIGHT, FC_SLANT, (void*) 0);
+	FcFontSet * s;
+
+	FcPatternAddBool( pat, FC_SCALABLE, 1);
+	s = FcFontList( NULL, pat, os);
+	FcObjectSetDestroy( os);
+	FcPatternDestroy( pat);
+	if ( !s) return;
+
+	for ( i = 0; i < s-> nfont; i++) {
+		unsigned int style;
+		if ( FcPatternGetInteger( s-> fonts[i], FC_WEIGHT, 0, &weight) != FcResultMatch) continue;
+		if ( weight <= FC_WEIGHT_LIGHT)
+			style = fsNormal;
+		else if ( weight < FC_WEIGHT_BOLD && weight * fwUltraBold / FC_WEIGHT_ULTRABOLD > fwMedium)
+			style = fsBold;
+		else
+			continue;
+		if (
+			FcPatternGetInteger( s-> fonts[i], FC_SLANT, 0, &slant) == FcResultMatch &&
+			( slant == FC_SLANT_ITALIC || slant == FC_SLANT_OBLIQUE)
+		)
+			style |= fsItalic;
+		for ( n = 0; FcPatternGetString( s-> fonts[i], FC_FAMILY, n, &name) == FcResultMatch; n++) {
+			PFont f = prima_font_mapper_save_font(( const char*) name, style);
+			if ( !f) continue; /* has a proper one */
+			f-> is_utf8. name = has_high_bytes(( const char*) name);
+			f-> undef. vector = 0;
+			f-> vector = fvOutline;
+		}
+	}
+	FcFontSetDestroy( s);
+}
+
 Bool
 prima_font_init( void)
 {
@@ -240,6 +290,7 @@ prima_font_init( void)
 	f-> pitch = fpDefault;
 	guts. default_font_ok = true;
 	prima_fc_init_font_substitution();
+	register_regular_and_bold();
 	Fdebug("default font: %s %g, height %d", f-> name, f-> size, f-> height);
 
 	return true;
