@@ -212,6 +212,10 @@ prima_fq_match( PFont font, Bool by_size, PCachedFont kf)
 		( font-> style & fsBold) ? FC_WEIGHT_BOLD :
 		( font-> style & fsThin) ? FC_WEIGHT_THIN : FC_WEIGHT_NORMAL);
 	FcPatternAddBool( request, FC_SCALABLE, font-> vector > fvBitmap );
+#ifdef FC_VARIABLE
+	/* same as in Xft, otherwise a variable font is returned as if it was bold already */
+	FcPatternAddBool( request, FC_VARIABLE, FcFalse );
+#endif
 
 	/* match best font - must return something useful; the match is statically allocated */
 	FcConfigSubstitute (NULL, request, FcMatchPattern);
