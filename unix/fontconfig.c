@@ -180,6 +180,158 @@ utf8_flag_strncpy( char * dst, const char * src, unsigned int maxlen)
 	return is_utf8;
 }
 
+static unsigned int
+get_style( FcPattern *pat)
+{
+	int slant, weight;
+	unsigned int style = 0;
+
+	if ( FcPatternGetInteger( pat, FC_SLANT, 0, &slant) == FcResultMatch) {
+		if ( slant == FC_SLANT_ITALIC || slant == FC_SLANT_OBLIQUE)
+			style |= fsItalic;
+	}
+	if ( FcPatternGetInteger( pat, FC_WEIGHT, 0, &weight) == FcResultMatch) {
+		if ( weight <= FC_WEIGHT_LIGHT )
+			style |= fsThin;
+		else if ( weight >= FC_WEIGHT_BOLD)
+			style |= fsBold;
+	}
+
+	return style;
+}
+
+static void
+save_font( FcPattern *pat, unsigned int style)
+{
+	int n, spacing;
+	FcChar8 *s;
+
+	/* a font can have several names, f.ex. in different languages, and can be requested by any of these */
+	for ( n = 0; FcPatternGetString( pat, FC_FAMILY, n, &s) == FcResultMatch; n++) {
+		PFont f;
+		if ( !( f = prima_font_mapper_save_font((const char*) s, style)))
+			continue;
+
+		f-> is_utf8.name = utf8_flag_strncpy( f->name, (char*)s, 255);
+		f-> undef.name = 0;
+
+		if ( FcPatternGetString( pat, FC_FOUNDRY, 0, &s) == FcResultMatch) {
+			f->is_utf8.family = utf8_flag_strncpy( f->family, (char*)s, 255);
+		}
+		if ( FcPatternGetInteger( pat, FC_SPACING, 0, &spacing) == FcResultMatch) {
+			f->pitch = (( spacing == FC_PROPORTIONAL) ? fpVariable : fpFixed);
+			f->undef.pitch = 0;
+		}
+
+		f->undef.vector = 0;
+		f->vector = fvOutline;
+	}
+}
+
+static const unsigned int synthetic_styles[] = { fsBold, fsItalic, fsBold | fsItalic };
+#define N_SYNTHETIC_STYLES (sizeof(synthetic_styles) / sizeof(synthetic_styles[0]))
+
+/* the faces that fontconfig would choose for each of the synthetic_styles */
+typedef struct {
+	FcPattern *pat;
+	int slant_diff, weight_diff;
+} FamilyFace;
+
+static void
+add_to_family( PHash hash, FcPattern *pat)
+{
+	FcChar8 *name;
+	FamilyFace *faces;
+	int i, slant = FC_SLANT_ROMAN, weight;
+
+	if (
+		FcPatternGetString( pat, FC_FAMILY, 0, &name) != FcResultMatch ||
+		FcPatternGetInteger( pat, FC_WEIGHT, 0, &weight) != FcResultMatch /* variable fonts have a range */
+	)
+		return;
+	FcPatternGetInteger( pat, FC_SLANT, 0, &slant);
+
+	if ( !( faces = (FamilyFace*) hash_fetch( hash, name, strlen((char*) name)))) {
+		if ( !( faces = malloc( sizeof(FamilyFace) * N_SYNTHETIC_STYLES)))
+			return;
+		bzero( faces, sizeof(FamilyFace) * N_SYNTHETIC_STYLES);
+		hash_store( hash, name, strlen((char*) name), faces);
+	}
+
+	for ( i = 0; i < N_SYNTHETIC_STYLES; i++, faces++) {
+		int slant_diff  = abs( slant  - (( synthetic_styles[i] & fsItalic) ? FC_SLANT_ITALIC : FC_SLANT_ROMAN));
+		int weight_diff = abs( weight - (( synthetic_styles[i] & fsBold)   ? FC_WEIGHT_BOLD  : FC_WEIGHT_NORMAL));
+		if (
+			faces->pat && (
+				slant_diff > faces->slant_diff ||
+				( slant_diff == faces->slant_diff && weight_diff >= faces->weight_diff )
+			)
+		)
+			continue;
+		faces->pat         = pat;
+		faces->slant_diff  = slant_diff;
+		faces->weight_diff = weight_diff;
+	}
+}
+
+/*
+	Ask fontconfig if the font can be drawn in the style that it doesn't have. Depends on the local configuration.
+	The result can also be thin, if the family has only thin faces.
+*/
+static Bool
+can_synthesize( FcPattern *pat, unsigned int style, unsigned int *result)
+{
+	FcPattern *request, *match;
+	FcBool embolden   = FcFalse;
+	FcMatrix *matrix  = NULL;
+	unsigned int missing = style & ~get_style( pat);
+	Bool ok;
+
+	if ( !( request = FcPatternCreate()))
+		return false;
+	FcPatternAddInteger( request, FC_SLANT,  ( style & fsItalic) ? FC_SLANT_ITALIC : FC_SLANT_ROMAN);
+	FcPatternAddInteger( request, FC_WEIGHT, ( style & fsBold)   ? FC_WEIGHT_BOLD  : FC_WEIGHT_NORMAL);
+	match = FcFontRenderPrepare( NULL, request, pat);
+	FcPatternDestroy( request);
+	if ( !match )
+		return false;
+
+	FcPatternGetBool( match, FC_EMBOLDEN, 0, &embolden);
+	FcPatternGetMatrix( match, FC_MATRIX, 0, &matrix);
+	ok =
+		((*result = get_style( match)) & ~fsThin) == style &&
+		( !( missing & fsBold)   || embolden ) &&
+		( !( missing & fsItalic) || ( matrix && matrix->xy != 0.0 ))
+	;
+	FcPatternDestroy( match);
+
+	return ok;
+}
+
+static void
+save_synthetic_fonts( PHash hash, FcPattern *pat)
+{
+	FcChar8 *name;
+	FamilyFace *faces;
+	int i;
+
+	if (
+		FcPatternGetString( pat, FC_FAMILY, 0, &name) != FcResultMatch ||
+		!( faces = (FamilyFace*) hash_fetch( hash, name, strlen((char*) name)))
+	)
+		return;
+
+	for ( i = 0; i < N_SYNTHETIC_STYLES; i++, faces++) {
+		unsigned int style = synthetic_styles[i], result;
+		if (
+			faces->pat == pat &&
+			( style & ~get_style( pat)) != 0 &&
+			can_synthesize( pat, style, &result)
+		)
+			save_font( pat, result);
+	}
+}
+
 void
 prima_fc_init_font_substitution(void)
 {
@@ -187,6 +339,7 @@ prima_fc_init_font_substitution(void)
 	FcFontSet * s;
 	FcPattern   *pat, **ppat;
 	FcObjectSet *os;
+	PHash hash;
 
 	if ( guts.default_font_ok) {
 		pat = FcPatternCreate();
@@ -220,43 +373,19 @@ prima_fc_init_font_substitution(void)
 
 	if ( !s) return;
 
+	hash = hash_create();
 	ppat = s-> fonts;
 	for ( i = 0; i < s->nfont; i++, ppat++) {
-		PFont f;
-		int j, n, slant, weight;
-		unsigned int style = 0;
-		FcChar8 * s;
+		save_font( *ppat, get_style( *ppat));
+		if ( hash ) add_to_family( hash, *ppat);
+	}
 
-		if ( FcPatternGetInteger( *ppat, FC_SLANT, 0, &slant) == FcResultMatch) {
-			if ( slant == FC_SLANT_ITALIC || slant == FC_SLANT_OBLIQUE)
-				style |= fsItalic;
-		}
-		if ( FcPatternGetInteger( *ppat, FC_WEIGHT, 0, &weight) == FcResultMatch) {
-			if ( weight <= FC_WEIGHT_LIGHT )
-				style |= fsThin;
-			else if ( weight >= FC_WEIGHT_BOLD)
-				style |= fsBold;
-		}
-
-		/* a font can have several names, f.ex. in different languages, and can be requested by any of these */
-		for ( n = 0; FcPatternGetString(*ppat, FC_FAMILY, n, &s) == FcResultMatch; n++) {
-			if ( !( f = prima_font_mapper_save_font((const char*) s, style)))
-				continue;
-
-			f-> is_utf8.name = utf8_flag_strncpy( f->name, (char*)s, 255);
-			f-> undef.name = 0;
-
-			if ( FcPatternGetString(*ppat, FC_FOUNDRY, 0, &s) == FcResultMatch) {
-				f->is_utf8.family = utf8_flag_strncpy( f->family, (char*)s, 255);
-			}
-			if ( FcPatternGetInteger(*ppat, FC_SPACING, 0, &j) == FcResultMatch) {
-				f->pitch = (( i == FC_PROPORTIONAL) ? fpVariable : fpFixed);
-				f->undef.pitch = 0;
-			}
-
-			f->undef.vector = 0;
-			f->vector = fvOutline;
-		}
+	/* these go after the real fonts, so that the real ones are preferred */
+	if ( hash ) {
+		ppat = s-> fonts;
+		for ( i = 0; i < s->nfont; i++, ppat++)
+			save_synthetic_fonts( hash, *ppat);
+		hash_destroy( hash, true);
 	}
 
 	FcFontSetDestroy(s);

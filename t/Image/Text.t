@@ -125,6 +125,14 @@ sub glyphs
 			my ( undef, $again, $w3 ) = glyphs( $name, fs::Normal );
 			ok( $again eq $regular, "$name: regular glyphs are not affected");
 			is( $w3, $w1, "$name: regular text width is not affected");
+
+			$i->font({ name => $name, height => 30, style => $style });
+			my $passive = grep {
+				my $f = $i->font_mapper->get($_);
+				$f && ($f->{name} // '') eq $name && ($f->{style} // 0) == $i->font->style
+			} 0 .. $i->font_mapper->count - 1;
+			ok( $passive, "$name: synthesized $title style is registered for text shaping")
+				if $^O !~ /win32/i; # done by fontconfig only
 			last;
 		}
 		SKIP: {
