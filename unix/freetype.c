@@ -14,6 +14,7 @@
 
 #include FT_TRUETYPE_TABLES_H
 #include FT_TRUETYPE_TAGS_H
+#include FT_OUTLINE_H
 
 #define FTdebug(...) if (pguts->debug & DEBUG_FONTS) prima_debug2("ft", __VA_ARGS__)
 
@@ -21,9 +22,18 @@ static FT_Library  ft_library;
 static PHash ft_files = NULL; /* fontconfig filenames */
 
 typedef struct {
+	Bool     embolden;
+	Bool     fixed;
+	FT_Fixed slant;
+} Synthetic, *PSynthetic;
+
+typedef struct {
 	int refcnt;
 	FT_Face ft_face;
+	Synthetic synthetic;
 } FaceEntry, *PFaceEntry;
+
+#define SYNTHETIC(face) ((PSynthetic)((face)->generic.data))
 
 Bool
 prima_ft_init( void)
@@ -95,6 +105,8 @@ prima_ft_lock_face( char *filename, int index)
 		return NULL;
 	}
 	fe->refcnt = 1;
+	bzero(&fe->synthetic, sizeof(fe->synthetic));
+	fe->ft_face->generic.data = &fe->synthetic;
 
 	hash_store(ft_files, key, size, fe);
 	hash_store(ft_files, &(fe->ft_face), sizeof(FT_Face), key);
@@ -119,6 +131,83 @@ prima_ft_unlock_face( FT_Face face)
 		FT_Done_Face( face );
 	}
 }
+
+/*
+	The same face is used both for the regular font and for the bold and italic ones that
+	are made of it, so this needs to be set each time the font is selected, just as the size is.
+*/
+void
+prima_ft_set_synthetic( FT_Face face, Bool embolden, FT_Fixed slant, Bool fixed)
+{
+	PSynthetic s    = SYNTHETIC(face);
+	if ( !s ) return;
+	s->embolden = embolden;
+	s->slant    = slant;
+	s->fixed    = fixed;
+}
+
+#define FT_FLOOR26_6(x) ((x) & -64)
+#define FT_CEIL26_6(x)  (((x) + 63) & -64)
+
+/* how much bolder, in 26.6 pixels; same as FT_GlyphSlot_Embolden() */
+static FT_Pos
+get_embolden_strength( FT_Face face)
+{
+	PSynthetic s    = SYNTHETIC(face);
+	return ( s && s->embolden && FT_IS_SCALABLE(face) && !FT_HAS_COLOR(face) ) ?
+		FT_MulFix( face->units_per_EM, face->size->metrics.y_scale ) / 24 : 0;
+}
+
+/*
+	FT_Load_Glyph() that also synthesizes the bold and italic styles. If called without
+	FT_LOAD_IGNORE_TRANSFORM, the slant is expected to be a part of the face transform.
+*/
+FT_Error
+prima_ft_load_glyph( FT_Face face, FT_UInt ft_index, FT_Int32 ft_flags)
+{
+	PSynthetic   s = SYNTHETIC(face);
+	FT_GlyphSlot g;
+	FT_Pos       strength;
+	FT_BBox      box;
+
+	if (
+		!s || !( s->embolden || s->slant ) || FT_HAS_COLOR(face) ||
+		FT_Load_Glyph( face, ft_index, ( ft_flags & ~FT_LOAD_RENDER ) | FT_LOAD_NO_BITMAP) != 0 ||
+		face->glyph->format != FT_GLYPH_FORMAT_OUTLINE
+	)
+		return FT_Load_Glyph( face, ft_index, ft_flags);
+
+	g = face->glyph;
+	if (( strength = get_embolden_strength(face)) != 0 ) {
+		FT_Outline_Embolden( &g->outline, strength );
+		if ( !s->fixed && g->advance.x != 0 ) {
+			g->advance.x         += strength;
+			g->linearHoriAdvance += strength * 1024; /* 26.6 to 16.16 */
+		}
+	}
+	if ( s->slant && ( ft_flags & FT_LOAD_IGNORE_TRANSFORM )) {
+		FT_Matrix m = { 0x10000L, s->slant, 0, 0x10000L };
+		FT_Outline_Transform( &g->outline, &m );
+	}
+
+	FT_Outline_Get_CBox( &g->outline, &box );
+	box.xMin = FT_FLOOR26_6(box.xMin);
+	box.yMin = FT_FLOOR26_6(box.yMin);
+	box.xMax = FT_CEIL26_6(box.xMax);
+	box.yMax = FT_CEIL26_6(box.yMax);
+	g->metrics.width        = box.xMax - box.xMin;
+	g->metrics.height       = box.yMax - box.yMin;
+	g->metrics.horiBearingX = box.xMin;
+	g->metrics.horiBearingY = box.yMax;
+	g->bitmap_left          = box.xMin / 64;
+	g->bitmap_top           = box.yMax / 64;
+
+	return ( ft_flags & FT_LOAD_RENDER ) ?
+		FT_Render_Glyph( g, ( ft_flags & FT_LOAD_MONOCHROME ) ? FT_RENDER_MODE_MONO : FT_RENDER_MODE_NORMAL ) :
+		0;
+}
+#undef FT_FLOOR26_6
+#undef FT_CEIL26_6
 
 Bool
 prima_ft_combining_supported( FT_Face face )
@@ -263,7 +352,7 @@ prima_ft_get_glyph_outline( FT_Face face, FT_UInt ft_index, FT_Int32 ft_flags, B
 #endif
 
 	if (
-		(FT_Load_Glyph (face, ft_index, ft_flags) == 0) &&
+		(prima_ft_load_glyph (face, ft_index, ft_flags) == 0) &&
 		(face->glyph->format == FT_GLYPH_FORMAT_OUTLINE)
 	)
 		FT_Outline_Decompose( &face->glyph->outline, &funcs, (void*)&storage);
@@ -280,7 +369,7 @@ prima_ft_get_glyph_bitmap( FT_Face face, FT_UInt index, FT_Int32 flags, PPoint o
 	int src_stride;
 	Byte *src;
 
-	if ( FT_Load_Glyph (face, index, flags) != 0 )
+	if ( prima_ft_load_glyph (face, index, flags) != 0 )
 		return NULL;
 
 	if ( !( b = &face->glyph->bitmap))
@@ -354,6 +443,8 @@ prima_ft_text_shaper_harfbuzz( FT_Face face, PTextShapeRec r)
 #ifdef WITH_HARFBUZZ
 	Bool ret = true;
 	int i, j;
+	PSynthetic s    = SYNTHETIC(face);
+	FT_Pos strength = ( s && s->fixed ) ? 0 : get_embolden_strength(face);
 	hb_buffer_t *buf;
 	hb_font_t *font;
 	hb_glyph_info_t *glyph_info;
@@ -395,7 +486,9 @@ prima_ft_text_shaper_harfbuzz( FT_Face face, PTextShapeRec r)
                 r->indexes[i] = c;
                 r->glyphs[i]   = glyph_info[i].codepoint;
 		if ( glyph_pos ) {
-			r->advances[i]    = floor(glyph_pos[i].x_advance / 64.0 + .5);
+			int advance = glyph_pos[i].x_advance;
+			if ( advance != 0 ) advance += strength;
+			r->advances[i]    = floor(advance / 64.0 + .5);
 			r->positions[j++] = floor(glyph_pos[i].x_offset  / 64.0 + .5);
 			r->positions[j++] = floor(glyph_pos[i].y_offset  / 64.0 + .5);
 		}

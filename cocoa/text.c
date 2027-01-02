@@ -263,7 +263,7 @@ apc_gp_text_out( Handle self, const char * text, int x, int y, int len, int flag
 		}
 		glyphs[i] = FcFreeTypeCharIndex( face, c);
 		pos[i]    = advance;
-		if ( FT_Load_Glyph( face, glyphs[i], FT_LOAD_IGNORE_TRANSFORM | FT_LOAD_NO_BITMAP) == 0)
+		if ( prima_ft_load_glyph( face, glyphs[i], FT_LOAD_IGNORE_TRANSFORM | FT_LOAD_NO_BITMAP) == 0)
 			advance += FT266_to_short( face-> glyph-> advance. x);
 	}
 	len = i;
@@ -312,7 +312,7 @@ apc_gp_glyphs_out( Handle self, PGlyphsOutRec g, int x, int y)
 		else {
 			FT_Face face = XX-> font-> ft_face;
 			prima_font_use( self, 1);
-			if ( FT_Load_Glyph( face, g-> glyphs[i], FT_LOAD_IGNORE_TRANSFORM | FT_LOAD_NO_BITMAP) == 0)
+			if ( prima_ft_load_glyph( face, g-> glyphs[i], FT_LOAD_IGNORE_TRANSFORM | FT_LOAD_NO_BITMAP) == 0)
 				w = FT266_to_short( face-> glyph-> advance. x);
 		}
 		if ( g-> positions) {

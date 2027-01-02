@@ -68,6 +68,23 @@ fq_load(FcPattern *pattern, PCachedFont kf)
 	return true;
 }
 
+/*
+	When a font has no bold or italic face, fontconfig returns the regular one, and asks to
+	embolden or to slant it. See 90-synthetic.conf
+*/
+static void
+read_synthetic_styles( FcPattern *match, PCachedFont kf)
+{
+	FcBool embolden;
+	FcMatrix *matrix;
+
+	kf->embolden = FcPatternGetBool( match, FC_EMBOLDEN, 0, &embolden) == FcResultMatch && embolden;
+	kf->slant    = (
+		FcPatternGetMatrix( match, FC_MATRIX, 0, &matrix) == FcResultMatch &&
+		matrix->yy != 0.0
+	) ? matrix->xy / matrix->yy * 0x10000L : 0;
+}
+
 static void
 build_mismatch_key( PFontKey key, PFont font)
 {
@@ -195,6 +212,10 @@ prima_fq_match( PFont font, Bool by_size, PCachedFont kf)
 		( font-> style & fsBold) ? FC_WEIGHT_BOLD :
 		( font-> style & fsThin) ? FC_WEIGHT_THIN : FC_WEIGHT_NORMAL);
 	FcPatternAddBool( request, FC_SCALABLE, font-> vector > fvBitmap );
+#ifdef FC_VARIABLE
+	/* same as in Xft, otherwise a variable font is returned as if it was bold already */
+	FcPatternAddBool( request, FC_VARIABLE, FcFalse );
+#endif
 
 	/* match best font - must return something useful; the match is statically allocated */
 	FcConfigSubstitute (NULL, request, FcMatchPattern);
@@ -249,6 +270,7 @@ prima_fq_match( PFont font, Bool by_size, PCachedFont kf)
 	}
 
 	FQdebug("loaded ok");
+	read_synthetic_styles( match, kf);
 	width = (font->undef.width || font->width == 0) ? 0 : font->width;
 	prima_fc_pattern2font( match, font);
 	if ( font->undef.size && font->undef.height) {
@@ -265,19 +287,27 @@ prima_fq_match( PFont font, Bool by_size, PCachedFont kf)
 	return kf;
 }
 
+static void
+set_synthetic_styles( PCachedFont kf)
+{
+	prima_ft_set_synthetic( kf->ft_face, kf->embolden, kf->slant, kf->font.pitch == fpFixed);
+}
+
 typedef struct {
 	Font font;
-	FT_Face orig, current;
+	PCachedFont orig;
+	FT_Face current;
 	uint32_t fid;
 	uint16_t *fonts;
 } FontContext;
 
 static void
-font_context_init( FontContext * fc, Font * font, uint16_t * fonts, FT_Face orig)
+font_context_init( FontContext * fc, PCachedFont orig, uint16_t * fonts)
 {
 	bzero(fc, sizeof(FontContext));
-	fc->font      = *font;
-	fc->orig      = fc->current = orig;
+	fc->font      = orig->font;
+	fc->orig      = orig;
+	fc->current   = orig->ft_face;
 	fc->fid       = 0;
 	fc->fonts     = fonts;
 }
@@ -296,7 +326,8 @@ font_context_next( FontContext * fc)
 
 	fc->fid = nfid;
 	if ( nfid == 0 ) {
-		fc->current = fc->orig;
+		fc->current = fc->orig->ft_face;
+		set_synthetic_styles( fc->orig );
 		return;
 	}
 
@@ -315,6 +346,14 @@ font_context_next( FontContext * fc)
 		return;
 	fc-> current = kf-> ft_face;
 	FT_Set_Pixel_Sizes( fc->current, fc->font.size+.5, fc->font.size +.5 );
+	set_synthetic_styles( kf );
+}
+
+static void
+font_context_done( FontContext * fc)
+{
+	if ( fc->fid != 0 )
+		set_synthetic_styles( fc->orig ); /* can be the same face */
 }
 
 Bool
@@ -345,7 +384,11 @@ prima_fq_set_font( Handle self, PCachedFont kf)
 	ft_matrix.yx = XX->fc_font_matrix[1] * 0x10000L;
 	ft_matrix.xy = XX->fc_font_matrix[2] * 0x10000L;
 	ft_matrix.yy = XX->fc_font_matrix[3] * 0x10000L;
+	/* slant first */
+	ft_matrix.xy += FT_MulFix( ft_matrix.xx, kf->slant );
+	ft_matrix.yy += FT_MulFix( ft_matrix.yx, kf->slant );
 	FT_Set_Transform( kf->ft_face, &ft_matrix, NULL );
+	set_synthetic_styles( kf );
 
 	return true;
 }
@@ -420,7 +463,7 @@ prima_fq_get_font_abc( Handle self, int firstChar, int lastChar, int flags)
 				c = X(self)-> fc_map8[ c - 128];
 			ft_index = FcFreeTypeCharIndex(ft_face, c);
 		}
-		if ( FT_Load_Glyph( ft_face, ft_index, FT_LOAD_IGNORE_TRANSFORM | FT_LOAD_NO_BITMAP))
+		if ( prima_ft_load_glyph( ft_face, ft_index, FT_LOAD_IGNORE_TRANSFORM | FT_LOAD_NO_BITMAP))
 			continue;
 		g = ft_face->glyph;
 		abc[i]. a = g->bitmap_left;
@@ -453,7 +496,7 @@ prima_fq_get_font_def( Handle self, int firstChar, int lastChar, int flags)
 				c = X(self)-> fc_map8[ c - 128];
 			ft_index = FcFreeTypeCharIndex(ft_face, c);
 		}
-		if ( FT_Load_Glyph( ft_face, ft_index, FT_LOAD_IGNORE_TRANSFORM | FT_LOAD_NO_BITMAP))
+		if ( prima_ft_load_glyph( ft_face, ft_index, FT_LOAD_IGNORE_TRANSFORM | FT_LOAD_NO_BITMAP))
 			continue;
 		g = ft_face->glyph;
 		abc[i].a = PDrawable(self)->font.descent - FT266_to_short(g->metrics.height) + g->bitmap_top;
@@ -489,7 +532,7 @@ prima_fq_get_text_width( Handle self, const char * text, int len, int flags, Poi
 		} else
 			c = text[i];
 		ft_index = FcFreeTypeCharIndex(ft_face, c);
-		if ( FT_Load_Glyph( ft_face, ft_index, FT_LOAD_IGNORE_TRANSFORM | FT_LOAD_NO_BITMAP))
+		if ( prima_ft_load_glyph( ft_face, ft_index, FT_LOAD_IGNORE_TRANSFORM | FT_LOAD_NO_BITMAP))
 			continue;
 		g = ft_face->glyph;
 		ret += FT266_to_short(g->advance.x);
@@ -507,14 +550,14 @@ prima_fq_get_glyphs_width( Handle self, PGlyphsOutRec t, int flags, Point * over
 	int i, ret = 0;
 	FontContext fc;
 
-	font_context_init(&fc, &XX->font->font, t->fonts, XX->font->ft_face);
+	font_context_init(&fc, XX->font, t->fonts);
 	if ( overhangs) overhangs-> x = overhangs-> y = 0;
 
 	for ( i = 0; i < t->len; i++) {
 		FT_GlyphSlot g;
 		FT_UInt ft_index = t->glyphs[i];
 		font_context_next(&fc);
-		if ( FT_Load_Glyph( fc.current, ft_index, FT_LOAD_IGNORE_TRANSFORM | FT_LOAD_NO_BITMAP))
+		if ( prima_ft_load_glyph( fc.current, ft_index, FT_LOAD_IGNORE_TRANSFORM | FT_LOAD_NO_BITMAP))
 			continue;
 		g = fc.current->glyph;
 		ret += FT266_to_short(g->advance.x);
@@ -522,6 +565,7 @@ prima_fq_get_glyphs_width( Handle self, PGlyphsOutRec t, int flags, Point * over
 			UPDATE_OVERHANGS(t->len,flags)
 		}
 	}
+	font_context_done(&fc);
 	return ret;
 }
 
@@ -620,7 +664,7 @@ prima_fq_text_shaper( Handle self, PTextShapeRec r, uint32_t * map8)
 			i++, glyphs++, advances++
 		) {
 			FT_UInt ft_index = *glyphs;
-			if ( FT_Load_Glyph( ft_face, ft_index, FT_LOAD_IGNORE_TRANSFORM | FT_LOAD_NO_BITMAP))
+			if ( prima_ft_load_glyph( ft_face, ft_index, FT_LOAD_IGNORE_TRANSFORM | FT_LOAD_NO_BITMAP))
 				*advances = 0;
 			else
 				*advances = FT266_to_short(ft_face->glyph->advance.x);

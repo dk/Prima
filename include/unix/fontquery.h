@@ -141,6 +141,12 @@ prima_ft_lock_face( char *filename, int index);
 extern void
 prima_ft_unlock_face(FT_Face face);
 
+extern void
+prima_ft_set_synthetic(FT_Face face, Bool embolden, FT_Fixed slant, Bool fixed);
+
+extern FT_Error
+prima_ft_load_glyph(FT_Face face, FT_UInt ft_index, FT_Int32 ft_flags);
+
 Bool
 prima_ft_combining_supported( FT_Face face );
 

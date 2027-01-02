@@ -258,6 +258,8 @@ typedef struct CachedFont {
 #ifdef USE_FONTQUERY
 	FT_Face      ft_face;
 	FcCharSet   *fc_charset;
+	Bool         embolden; /* the styles that fontconfig asks to synthesize */
+	FT_Fixed     slant;
 #endif
 #ifdef USE_XFT
 	XftFont     *xft;
