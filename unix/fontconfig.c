@@ -274,9 +274,12 @@ add_to_family( PHash hash, FcPattern *pat)
 	}
 }
 
-/* ask fontconfig if the font can be drawn in the style that it doesn't have. Depends on the local configuration */
+/*
+	Ask fontconfig if the font can be drawn in the style that it doesn't have. Depends on the local configuration.
+	The result can also be thin, if the family has only thin faces.
+*/
 static Bool
-can_synthesize( FcPattern *pat, unsigned int style)
+can_synthesize( FcPattern *pat, unsigned int style, unsigned int *result)
 {
 	FcPattern *request, *match;
 	FcBool embolden   = FcFalse;
@@ -296,7 +299,7 @@ can_synthesize( FcPattern *pat, unsigned int style)
 	FcPatternGetBool( match, FC_EMBOLDEN, 0, &embolden);
 	FcPatternGetMatrix( match, FC_MATRIX, 0, &matrix);
 	ok =
-		get_style( match) == style &&
+		((*result = get_style( match)) & ~fsThin) == style &&
 		( !( missing & fsBold)   || embolden ) &&
 		( !( missing & fsItalic) || ( matrix && matrix->xy != 0.0 ))
 	;
@@ -319,13 +322,13 @@ save_synthetic_fonts( PHash hash, FcPattern *pat)
 		return;
 
 	for ( i = 0; i < N_SYNTHETIC_STYLES; i++, faces++) {
-		unsigned int style = synthetic_styles[i];
+		unsigned int style = synthetic_styles[i], result;
 		if (
 			faces->pat == pat &&
 			( style & ~get_style( pat)) != 0 &&
-			can_synthesize( pat, style)
+			can_synthesize( pat, style, &result)
 		)
-			save_font( pat, style);
+			save_font( pat, result);
 	}
 }
 
