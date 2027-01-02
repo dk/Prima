@@ -1010,6 +1010,11 @@ superimpose_outline( PRegionRec region, Point *pts, int count)
 	for ( i = 0; i < count; i++) {
 		PRegionRec new_region;
 		Point a = pts[i], b = pts[(i == count - 1) ? 0 : i + 1];
+		/* same as in poly_poly2points, otherwise scanline2box can be accessed out of range */
+		a.x = poly_clip_coordinate(a.x);
+		a.y = poly_clip_coordinate(a.y);
+		b.x = poly_clip_coordinate(b.x);
+		b.y = poly_clip_coordinate(b.y);
 		if ( a.y == b.y ) {
 			if ( a.x > b.x ) {
 				int z = a.x;

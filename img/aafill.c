@@ -222,17 +222,17 @@ prepare_points_and_clip( NPoint *pts, unsigned int n_pts, Rect *aa_extents)
 		register int     n   = n_pts;
 		register Point  *dst = pXpts;
 		register NPoint *src = pts;
-		aa_extents->left = aa_extents->right = src-> x * AAX + .5;
-		aa_extents->bottom = aa_extents->top = src-> y * AAX + .5;
+		aa_extents->left = aa_extents->right = poly_clip_coordinate(src-> x * AAX + .5);
+		aa_extents->bottom = aa_extents->top = poly_clip_coordinate(src-> y * AAY + .5);
 		while (n--) {
 			register int x;
 
-			x = src-> x * AAX + .5;
+			x = poly_clip_coordinate(src-> x * AAX + .5);
 			if ( aa_extents->left   > x ) aa_extents->left   = x;
 			if ( aa_extents->right  < x ) aa_extents->right  = x;
 			dst-> x = x;
 
-			x = src-> y * AAY + .5;
+			x = poly_clip_coordinate(src-> y * AAY + .5);
 			if ( aa_extents->bottom > x ) aa_extents->bottom = x;
 			if ( aa_extents->top    < x ) aa_extents->top    = x;
 			dst-> y = x;
@@ -278,6 +278,7 @@ aafill_init( NPoint *pts, int n_pts, int rule, Rect clip, PAAFillRec ctx)
 
 	ctx->x       = aa_extents.left   / AAX;
 	xmax_px      = (aa_extents.right - 1) / AAX;
+	if ( xmax_px < ctx->x ) xmax_px = ctx->x;
 	ctx->dx      = ctx->x * AAX;
 	ctx->maplen  = xmax_px - ctx->x + 1;
 
@@ -291,13 +292,13 @@ aafill_init( NPoint *pts, int n_pts, int rule, Rect clip, PAAFillRec ctx)
 	if ( ctx->block == NULL )
 		return 0;
 
-	ctx->y_curr                = aa_extents.bottom;
+	ctx->map_is_dirty          = false;
+	ctx->y_curr                = (aa_extents.bottom / AAY) * AAY;
 	ctx->y_lim                 = ctx->y_curr + AAY - 1;
-	ctx->y_scan                = ctx->y_curr;
-	ctx->y                     = (ctx->y_scan / AAY) - 1;
+	ctx->y_scan                = ctx->y_curr - 1;
+	ctx->y                     = (ctx->y_curr / AAY) - 1;
 	bzero( &ctx->scanline_ptr, sizeof(ctx->scanline_ptr));
 	ctx->scanline_ptr.block    = ctx->block;
-	ctx->scanline_ptr.point[0] = ctx->block->pts;
 	ctx->curr_count            = ctx->block->size;
 	ctx->curr_point            = ctx->block->pts;
 	ctx->saved_x               = -1;
@@ -325,10 +326,10 @@ aafill_next_scanline( PAAFillRec ctx, Byte *map)
 		int scanline;
 		register Point *p = ctx->curr_point;
 
-		while ( p->y > ctx->y_lim ) {
-			ctx->y_lim  += AAY;
-			ctx->y_curr += AAY;
-		}
+		ctx->y_lim  += AAY;
+		ctx->y_curr += AAY;
+		if ( p->y > ctx->y_lim )
+			return true;
 		ctx->y_scan = p->y;
 
 		scanline = p->y - ctx->y_curr;
@@ -426,8 +427,8 @@ aafill_inplace( Handle self, NPoint *pts, int n_pts, int rule)
 	clip.top   = PImage(self)->h - 1;
 
 	switch (aafill_init( pts, n_pts, rule, clip, &aa)) {
-		case -1: return false;
-		case  0: return true ;
+		case -1: return true;
+		case  0: return false;
 	}
 	map = PImage(self)->data + PImage(self)->lineSize * (aa.y + 1) + aa.x;
 
@@ -516,11 +517,11 @@ dRENDER(render_apply_transparent_pattern)
 }
 
 static void
-render_solid_rgb_init( PImgPaintContext ctx, PRenderContext render)
+render_solid_rgb_init( PRenderContext render)
 {
 	unsigned int n = render->pixels;
 	register Byte* line  = render->color_src;
-	register Byte* color = ctx->color;
+	register Byte* color = render->fg;
 	if ( n > 12 ) {
 		Byte stencil[12];
 		stencil[0] = stencil[3] = stencil[6] = stencil[ 9] = color[0];
@@ -540,14 +541,14 @@ render_solid_rgb_init( PImgPaintContext ctx, PRenderContext render)
 }
 
 void
-render_opaque_rgb_pattern_init( PImgPaintContext ctx, Byte *dst)
+render_opaque_rgb_pattern_init( PImgPaintContext ctx, PRenderContext render)
 {
-	Byte i, *ppat = ctx->pattern;
+	Byte i, *ppat = ctx->pattern, *dst = render->color_pat;
 	for ( i = 0; i < FILL_PATTERN_SIZE; i++) {
 		Byte *xdst = dst;
 		register Byte pat = *(ppat++), *color;
 #define APPLY(x) \
-	color = (pat & x) ? ctx->color : ctx->backColor; \
+	color = (pat & x) ? render->fg : render->bg; \
 	*(dst++) = color[0];  \
 	*(dst++) = color[1];  \
 	*(dst++) = color[2]
@@ -693,7 +694,7 @@ dRENDER(render_save_alpha)
 
 dRENDER(render_apply_constant_alpha_to_icon_src)
 {
-	img_multiply_alpha( render->icon_alpha, &render->src_alpha, 0, render->icon_src, render->bytes);
+	img_multiply_alpha( render->icon_alpha, &render->src_alpha, 0, render->icon_src, render->pixels);
 }
 
 dRENDER(render_tile)
@@ -780,8 +781,8 @@ advance_pointers(PIcon i, PRenderContext render)
 	render->color_target += i->lineSize;
 	if ( render->icon_target ) {
 		if ( render->icon_target == render->icon_dst )
-			render->icon_target += i->maskLine;
-		render->icon_dst    += i->maskLine;
+			render->icon_dst    += i->maskLine;
+		render->icon_target += i->maskLine;
 	}
 }
 
@@ -855,7 +856,7 @@ img_aafill( Handle self, NPoint *pts, int n_pts, int rule, PImgPaintContext ctx)
 	render.bg  = ctx->backColor;
 	if ( ctx->tile == NULL_HANDLE ) {
 		if ( memcmp(ctx->pattern, fillPatterns[fpEmpty], sizeof(FillPattern)) == 0) {
-			if ( !ctx->transparent )
+			if ( ctx->transparent )
 				return true;
 			render.fg = render.bg;
 			pattern = false;
@@ -941,7 +942,7 @@ img_aafill( Handle self, NPoint *pts, int n_pts, int rule, PImgPaintContext ctx)
 		if ( sz_pat > 0 )
 			last = (render.color_pat = last) + sz_pat;
 		if ( sz_rgn > 0 )
-			last = (rgn_map = last) + sz_pat;
+			last = (rgn_map = last) + sz_rgn;
 		if ( sz_tile > 0 )
 			last = (render.tile_buffer = last) + sz_tile;
 
@@ -957,7 +958,7 @@ img_aafill( Handle self, NPoint *pts, int n_pts, int rule, PImgPaintContext ctx)
 	if ( pattern ) {
 		if (dual_pattern) {
 			if ( render.bpp == 3 )
-				render_opaque_rgb_pattern_init(ctx, render.color_pat);
+				render_opaque_rgb_pattern_init(ctx, &render);
 			else
 				fill_gray_pattern( ctx, render.color_pat, render.fg[0], render.bg[0]);
 		} else
@@ -996,7 +997,7 @@ img_aafill( Handle self, NPoint *pts, int n_pts, int rule, PImgPaintContext ctx)
 		if ( ctx->tile) {
 			if ( tile->type == imBW && !tile_is_icon) {
 				if ( ctx->transparent )
-					render_solid_rgb_init(ctx,&render);
+					render_solid_rgb_init(&render);
 				else
 					PUSH(render_opaque_rgb_stipple);
 			} else {
@@ -1011,7 +1012,7 @@ img_aafill( Handle self, NPoint *pts, int n_pts, int rule, PImgPaintContext ctx)
 		else {
 			if (pattern)
 				PUSH(render_apply_transparent_pattern);
-			render_solid_rgb_init(ctx,&render);
+			render_solid_rgb_init(&render);
 		}
 		if ( is_icon && !lift_alpha )
 			PUSH(render_apply_constant_alpha_to_icon_src);

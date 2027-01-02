@@ -393,6 +393,7 @@ typedef struct {
 	unsigned long size;
 	Point pts[1];
 } PolyPointBlock;
+extern int             poly_clip_coordinate(double c);
 extern PolyPointBlock* poly_poly2points(Point *pts, int count, Bool winding, PRect clip);
 
 /* istXXX function */

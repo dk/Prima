@@ -75,6 +75,10 @@ SOFTWARE.
 #define LARGE_COORDINATE 1000000
 #define SMALL_COORDINATE -LARGE_COORDINATE
 
+/* GUI range is 16384, times 8 for the AA subsampling, times 2 as a reserve.
+Must be less than LARGE_COORDINATE */
+#define MAX_COORDINATE (16384 * 8 * 2)
+
 #undef MAXSHORT
 #undef MINSHORT
 #define MAXSHORT 32767
@@ -351,7 +355,7 @@ typedef struct _ScanLineListBlock {
  *     bucket.  Finally, we can insert it.
  *
  */
-static void
+static Bool
 InsertEdgeInET(
 	EdgeTable *ET,
 	EdgeTableEntry *ETE,
@@ -381,7 +385,8 @@ InsertEdgeInET(
 	{
 		if (*iSLLBlock > SLLSPERBLOCK-1)
 		{
-			tmpSLLBlock = malloc(sizeof(ScanLineListBlock));
+			if ( !( tmpSLLBlock = malloc(sizeof(ScanLineListBlock))))
+				return false;
 			(*SLLBlock)->next = tmpSLLBlock;
 			tmpSLLBlock->next = (ScanLineListBlock *)NULL;
 			*SLLBlock = tmpSLLBlock;
@@ -413,8 +418,27 @@ InsertEdgeInET(
 	else {
 		pSLL->edgelist = ETE;
 	}
+
+	return true;
 }
 
+/* Clip a coordinate to the range that the algorithm can safely work with; NaNs are
+treated as too small */
+int
+poly_clip_coordinate( double c)
+{
+	static Bool warned = false;
+
+	if ( c >= -MAX_COORDINATE && c <= MAX_COORDINATE )
+		return (int) c;
+
+	if ( !warned ) {
+		warned = true;
+		warn("polygon coordinates are too large, clipped to +/-%d", MAX_COORDINATE);
+	}
+	return ( c > 0 ) ? MAX_COORDINATE : -MAX_COORDINATE;
+}
+
 static void
 init_edge_table(
 	EdgeTable *ET,
@@ -461,9 +485,12 @@ init_edge_table(
  *     and there is one ScanLineList per scanline at
  *     which an edge is initially entered.
  *
+ *     Returns false if there is not enough memory; the blocks already
+ *     allocated are to be freed by the caller.
+ *
  */
 
-static void
+static Bool
 CreateETandAET(
 	register int count,
 	register Point *pts,
@@ -473,12 +500,13 @@ CreateETandAET(
 	ScanLineListBlock   *pSLLBlock)
 {
 	register Point *top, *bottom;
-	register Point *PrevPt, *CurrPt;
+	Point prev, curr, *PrevPt = &prev, *CurrPt = &curr;
 	int iSLLBlock = 0;
 	int dy;
 
 	init_edge_table(ET, AET, pSLLBlock);
-	PrevPt = &pts[count-1];
+	prev.x = poly_clip_coordinate(pts[count-1].x);
+	prev.y = poly_clip_coordinate(pts[count-1].y);
 
 	/*
 	 *  for each vertex in the array of points.
@@ -487,7 +515,9 @@ CreateETandAET(
 	 */
 	while (count--)
 	{
-		CurrPt = pts++;
+		curr.x = poly_clip_coordinate(pts->x);
+		curr.y = poly_clip_coordinate(pts->y);
+		pts++;
 
 		/*
 		 *  find out which point is above and which is below.
@@ -521,7 +551,8 @@ CreateETandAET(
 			dy = top->y - bottom->y;
 			BRESINITPGONSTRUCT(dy, bottom->x, top->x, pETEs->bres);
 
-			InsertEdgeInET(ET, pETEs, bottom->y, &pSLLBlock, &iSLLBlock);
+			if ( !InsertEdgeInET(ET, pETEs, bottom->y, &pSLLBlock, &iSLLBlock))
+				return false;
 
 			if (PrevPt->y > ET->ymax)
 				ET->ymax = PrevPt->y;
@@ -530,8 +561,10 @@ CreateETandAET(
 			pETEs++;
 		}
 
-		PrevPt = CurrPt;
+		prev = curr;
 	}
+
+	return true;
 }
 
 
@@ -761,7 +794,7 @@ poly_poly2points(
 	EdgeTableEntry *pETEs;           /* EdgeTableEntries pool   */
 	ScanLineListBlock SLLBlock;      /* header for scanlinelist */
 	int fixWAET = 0;
-	PolyPointBlock *ret;
+	PolyPointBlock *ret = NULL;
 	unsigned long curr_max_size;
 
 	DEBUG("init: %s\n", winding ? "wind" : "alt");
@@ -772,21 +805,21 @@ poly_poly2points(
 	if (! (pETEs = malloc(Count * sizeof(EdgeTableEntry))))
 		return NULL;
 
-	CreateETandAET(Count, Pts, &ET, &AET, pETEs, &SLLBlock);
+	if ( !CreateETandAET(Count, Pts, &ET, &AET, pETEs, &SLLBlock))
+		goto FAIL;
 	pSLL = ET.scanlines.next;
 
 	curr_max_size = (ET.ymax - ET.ymin) * 4; /* also must be an even number */
 	if ( (ET.ymax == SMALL_COORDINATE) || (ET.ymin == LARGE_COORDINATE) ) {
 		/* not an error */
-		PolyPointBlock *p = malloc(sizeof(PolyPointBlock));
-		bzero(p, sizeof(PolyPointBlock));
+		if (!( ret = malloc(sizeof(PolyPointBlock))))
+			goto FAIL;
+		bzero(ret, sizeof(PolyPointBlock));
 		free(pETEs);
-		return p;
+		return ret;
 	}
-	if (!( ret = malloc(sizeof(PolyPointBlock) + ( curr_max_size - 1 ) * sizeof(Point)))) {
-		free(pETEs);
-		return NULL;
-	}
+	if (!( ret = malloc(sizeof(PolyPointBlock) + ( curr_max_size - 1 ) * sizeof(Point))))
+		goto FAIL;
 	ret->size = 0;
 
 	pts = ret->pts;
