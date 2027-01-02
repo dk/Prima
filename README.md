@@ -135,6 +135,33 @@ or linux-homebrew's (not tested)
 
   brew install dk/libthai/libthai
 
+MacOSX without X11 (experimental)
+---------------------------------
+
+By default Prima is compiled for X11 on MacOSX, too. To use the native windows
+instead, ask for it explicitly:
+
+  perl Makefile.PL PLATFORM=cocoa
+
+  make
+
+XQuartz is not needed then, but fontconfig and freetype are. The choice is made
+when Prima is compiled, and cannot be changed later.
+
+The libraries are searched for with pkg-config. This is tested with macports, and
+is not tested with homebrew:
+
+  sudo port install pkgconfig fontconfig freetype harfbuzz fribidi
+
+Note: this is not the same as WITH\_COCOA, that only adds some native MacOSX
+functions to the X11 version.
+
+To see which one is in use:
+
+  perl -MPrima=Application -e 'print $::application->get_system_info->{guiDescription}'
+
+It prints "Cocoa" if the windows are native.
+
 Optional dependencies
 =====================
 

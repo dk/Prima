@@ -68,6 +68,8 @@ use vars qw(
 	$Win32
 	$Win64
 	$unix
+	$cocoa
+	$OBJCFLAGS
 	$cygwin
 	$mingw
 	$MacOSX
@@ -127,6 +129,10 @@ $0 - configuration script for Prima
 syntax:
     perl Makefile.PL [options]
 
+Platform options:
+    PLATFORM          - 'cocoa' compiles for the native MacOSX windows, without X11.
+                        Experimental, not selected by default.
+
 X11 options:
     X11BASE           - path where X11 includes and libraries are installed
     WITH_XFT          - compile with/without Xft (default 1)
@@ -178,10 +184,11 @@ setup_dl_loadflags();
 setup_pkgconfig();
 setup_fribidi() if $cmd_options{WITH_FRIBIDI};
 setup_libthai() if $cmd_options{WITH_LIBTHAI};
-setup_X11() if $unix;
-setup_xlibs() if $unix;
+setup_X11() if $unix && !$cocoa;
+setup_xlibs() if $unix && !$cocoa;
 setup_codecs();
-setup_macosx() if $cmd_options{WITH_COCOA} || $macos_x11_path;
+setup_cocoa() if $cocoa;
+setup_macosx() if !$cocoa && ( $cmd_options{WITH_COCOA} || $macos_x11_path );
 finish_setup();
 create_codecs_c();
 create_config_h();
@@ -194,6 +201,7 @@ sub setup_argv
 	$ARGV_STR = join(' ', @ARGV);
 
 	%cmd_options = (
+		PLATFORM        => $ENV{PRIMA_PLATFORM}         // '',
 		X11BASE         => $ENV{PRIMA_X11BASE}, # Default value of undef is ok
 		WITH_XFT        => $ENV{PRIMA_WITH_XFT}         // ($^O !~ /mswin32/i),
 		WITH_HARFBUZZ   => $ENV{PRIMA_WITH_HARFBUZZ}    // ($^O !~ /mswin32/i),
@@ -255,6 +263,14 @@ sub setup_variables
 		$MacOSX = ($^O eq 'darwin') ? 1 : 0;
 	}
 
+	if ( lc($cmd_options{PLATFORM}) eq 'cocoa') {
+		die "PLATFORM=cocoa cannot be used on $^O\n" if !$unix || $cygwin;
+		$platform = 'cocoa';
+		$cocoa = 1;
+	} elsif ( length $cmd_options{PLATFORM} ) {
+		die "PLATFORM=$cmd_options{PLATFORM} is unknown, can only be 'cocoa'\n";
+	}
+
 	$DL_LOAD_FLAGS = $cmd_options{DL_LOAD_FLAGS} if defined $cmd_options{DL_LOAD_FLAGS};
 }
 
@@ -294,12 +310,14 @@ sub setup_files
 		(grep { !m/xft.c/ || $cmd_options{WITH_XFT} } <$platform/*.c>),
 	);
 	push @c_files, 'unix/cocoa.mm' if $DEFINES{WITH_COCOA};
+	push @c_files, qw(cocoa/native.mm), map { "unix/$_.c" } qw(file timer fontconfig fontquery freetype) if $cocoa;
 	@cls_files  = ( <class/*.cls> );
 	@h_files    = (
 		<include/*.h>,
 		<include/generic/*.h>,
 		<include/private/*.h>,
 		<include/$platform/*.h>,
+		($cocoa ? <include/unix/*.h> : ()),
 		map { s[class/][]; "include/generic/$_" } extmap( '.h', @cls_files),
 	);
 	@o_files  = extmap( $Config{_o}, @c_files );
@@ -316,6 +334,7 @@ sub setup_files
 		"img/*$Config{_o}",
 		"api/*$Config{_o}",
 		"$platform/*$Config{_o}",
+		($cocoa ? "unix/*$Config{_o}" : ()),
 		qw(img/codecs.c Prima/Config.pm),
 		qw(makefile.log makefile.log.old makepl.log utils/par.txt),
 	);
@@ -447,6 +466,8 @@ sub setup_environment
 
 	if ( $platform eq 'win32') {
 		$DEFINES{PRIMA_PLATFORM_WINDOWS} = 1;
+	} elsif ( $cocoa ) {
+		$DEFINES{PRIMA_PLATFORM_COCOA} = 1;
 	} else {
 		$DEFINES{PRIMA_PLATFORM_X11} = 1;
 	}
@@ -1966,6 +1987,39 @@ TEXT
 	$DEFINES{WITH_COCOA} = 1;
 }
 
+sub setup_cocoa
+{
+	setup_fontconfig();
+	setup_freetype();
+	die "** PLATFORM=cocoa needs fontconfig and freetype $see_makefile_log\n"
+		unless $DEFINES{WITH_FONTCONFIG} && $DEFINES{WITH_FREETYPE};
+	setup_harfbuzz() if $cmd_options{WITH_HARFBUZZ};
+	setup_iconv() if $cmd_options{WITH_ICONV};
+
+	local $C_EXT = 'mm';
+	printlog "Checking for Cocoa... ";
+
+	$OBJCFLAGS = '';
+	if ( $MacOSX ) {
+		$LDFLAGS .= ' -framework Cocoa';
+	} else {
+		# GNUstep is good enough for testing
+		my $flags = `gnustep-config --objc-flags` // '';
+		$OBJCFLAGS = join(' ', grep { /^-[ID]\S|^-f/ && $_ ne '-I.' } split ' ', $flags);
+		my $libs = `gnustep-config --gui-libs` // '';
+		$LDFLAGS .= ' ' . join(' ', grep { /^-[lL]/ } split ' ', $libs);
+	}
+
+	unless ( compile(<<TEXT, 0, $OBJCFLAGS)) {
+#import <AppKit/AppKit.h>
+int main() { return [NSApplication sharedApplication] ? 0 : 1; }
+TEXT
+		printlog "no\n";
+		die "** PLATFORM=cocoa needs AppKit and an Objective-C++ compiler $see_makefile_log\n";
+	}
+	printlog "yes\n";
+}
+
 sub setup_libthai
 {
 	$cmd_options{WITH_LIBTHAI} = 0;
@@ -2639,7 +2693,7 @@ sub command_bindist
 		} else {
 			($d, $f) = ('', $path);
 		}
-		next if $d =~ m[^(t|img|include|win32|unix|api|class)(/|$)];
+		next if $d =~ m[^(t|img|include|win32|unix|cocoa|api|class)(/|$)];
 		if ( length $d ) {
 			$dirs{ "$DISTNAME/$d" }++;
 			push @files, "$d/$f";
@@ -2704,9 +2758,10 @@ sub c_o
 	unless ( $t =~ /$re1\Q$ending\E/ ) {
 		$t =~ s/($re1)/$1 $COUTOFLAG$ending/;
 	}
-	if ( $DEFINES{WITH_COCOA} && $t =~ /($re1)/ ) {
+	if ( ( $cocoa || $DEFINES{WITH_COCOA} ) && $t =~ /($re1)/ ) {
 		my $m = $1;
 		$m =~ s/\.c\b/.mm/g;
+		$m .= " $OBJCFLAGS" if length($OBJCFLAGS // '');
 		$t .= "\n$m";
 	}
 	return $t;
@@ -2717,7 +2772,7 @@ sub special_targets
 	my $self = shift;
 	my $t = $self->SUPER::special_targets(@_);
 
-	$t =~ s/(\.SUFFIXES\s*\:\s*)/$1 .mm / if $DEFINES{WITH_COCOA};
+	$t =~ s/(\.SUFFIXES\s*\:\s*)/$1 .mm / if $cocoa || $DEFINES{WITH_COCOA};
 
 	return $t;
 }
@@ -2825,7 +2880,7 @@ bindist: all
 \t$^X $0 --bindist $DISTNAME
 
 devclean:
-\t\$(RM_F) api/*$Config{_o} class/*/*$Config{_o} class/*$Config{_o} img/*$Config{_o} $platform/*$Config{_o}
+\t\$(RM_F) api/*$Config{_o} class/*/*$Config{_o} class/*$Config{_o} img/*$Config{_o} $platform/*$Config{_o}@{[ $cocoa ? " unix/*$Config{_o}" : '' ]}
 
 deinstall:
 $pm_deinstall
@@ -2935,7 +2990,7 @@ WriteMakefile(
 			bugtracker => 'https://github.com/dk/Prima/issues',
 		},
 		no_index  => {
-			directory  => [qw(include t img unix win32 api class xt)],
+			directory  => [qw(include t img unix cocoa win32 api class xt)],
 			file       => [qw(Makefile.PL ms_install.pl)],
 		},
 	},

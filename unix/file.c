@@ -6,7 +6,11 @@
 
 #include <apricot.h>
 #include <sys/stat.h>
+#ifdef PRIMA_PLATFORM_COCOA
+#include "cocoa/guts.h"
+#else
 #include "unix/guts.h"
+#endif
 #include "Application.h"
 #include "File.h"
 
